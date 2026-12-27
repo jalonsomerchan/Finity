@@ -1,5 +1,14 @@
 import { expect, test } from "vitest";
-import { setUnlimited, start, shift, legal, over, play, matches, linked } from "./engine";
+import {
+  setUnlimited,
+  start,
+  shift,
+  legal,
+  over,
+  play,
+  matches,
+  linked,
+} from "./engine";
 test("semillas jugables, sin tríos previos", () => {
   for (let i = 0; i < 80; i++) {
     const g = start(0, i % 4, i);
@@ -108,4 +117,40 @@ test("movimientos ilimitados desbloquea las fichas y conserva el reloj", () => {
   expect(last.b.every((t) => !t.lock && t.n > 0)).toBe(true);
   expect(over({ ...free, time: 0 })).toBe(true);
   expect(shift(setUnlimited(free, false).b, 0, 1, 1)[0].lock).toBe(1);
+});
+test.each([4, 5, 6, 7, 8])("geometría, gravedad y opciones de lado %i", (n) => {
+  const g = start(4, 1, 69, n);
+  expect(g.b).toHaveLength(n * n);
+  expect(matches(g.b)).toEqual([]);
+  expect(over(g)).toBe(false);
+  expect(setUnlimited(g, false).unlimited).toBe(true);
+  expect(shift(g.b, 0, 1, -1, true)[n - 1]).toEqual(g.b[0]);
+  expect(shift(g.b, 0, 2, -1, true)[n * (n - 1)]).toEqual(g.b[0]);
+  expect(play(g, { slot: 1, i: n - 1, j: n })).toEqual([]);
+  const removed = play(g, { slot: 2, i: n * n - 1 }).at(-1)!.g;
+  expect(removed.b).toHaveLength(n * n);
+  expect(removed.b.some((t) => t.id === g.b[n * n - 1].id)).toBe(false);
+  g.b.forEach((t, i) => (t.c = (Math.floor(i / n) + (i % n)) % 5));
+  expect(over(g)).toBe(true);
+  expect(play(g, { a: 1, i: 0, s: 1 })).toEqual([]);
+  g.b[n].c = 4;
+  g.b[n * 2].c = 4;
+  g.b[1].c = 4;
+  expect(over(g)).toBe(false);
+  const next = play(g, { i: 0, a: 1, s: -1 }).at(-1)!.g;
+  expect(next.lines).toBeGreaterThan(0);
+  expect(next.b.every((t) => !t.lock)).toBe(true);
+});
+test("Última jugada admite preparación y termina tras perder la última opción", () => {
+  let found = false;
+  for (let seed = 0; seed < 150 && !found; seed++) {
+    const g = start(4, 0, seed);
+    const next = play(g, { i: 0, a: 1, s: 1 }).at(-1)!.g;
+    if (next.lines === 0 && over(next)) {
+      expect(next.b[0]).toEqual(g.b[3]);
+      expect(next.bag).toHaveLength(3);
+      found = true;
+    }
+  }
+  expect(found).toBe(true);
 });

@@ -1,5 +1,6 @@
 import {
   rules,
+  sizes,
   restore,
   modeRules,
   powerRules,
@@ -34,9 +35,13 @@ export type Game = {
   turn: number;
 };
 export type Frame = { g: Game; hit: number[]; chain: number };
-export const line = (i: number, a: number) => (a === 1 ? i >> 2 : i % 4);
-const at = (r: number, k: number, a: number) =>
-  a === 1 ? r * 4 + k : k * 4 + r;
+export const side = (b: Tile[]) => Math.sqrt(b.length);
+export const line = (i: number, a: number, n = 4) =>
+  a === 1 ? Math.floor(i / n) : i % n;
+const at = (r: number, k: number, a: number, n: number) =>
+  a === 1 ? r * n + k : k * n + r;
+export const destination = (i: number, a: number, dir: number, n: number) =>
+  at(line(i, a, n), (line(i, 3 - a, n) + dir + n) % n, a, n);
 function random(g: Game) {
   g.seed = (Math.imul(g.seed, 1664525) + 1013904223) >>> 0;
   return g.seed / 4294967296;
@@ -58,18 +63,25 @@ function tile(g: Game, special = true): Tile {
   return t;
 }
 export function linked(b: Tile[], i: number, a: number) {
-  const rows = new Set([line(i, a)]);
+  const n = side(b);
+  const rows = new Set([line(i, a, n)]);
   for (const r of rows)
-    for (const t of b.filter((t, j) => t.pair && line(j, a) === r))
+    for (const t of b.filter((t, j) => t.pair && line(j, a, n) === r))
       b.forEach((u, j) => {
-        if (t.pair === u.pair) rows.add(line(j, a));
+        if (t.pair === u.pair) rows.add(line(j, a, n));
       });
-  return b.flatMap((_, j) => (rows.has(line(j, a)) ? [j] : []));
+  return b.flatMap((_, j) => (rows.has(line(j, a, n)) ? [j] : []));
 }
 export function legal(b: Tile[], i: number, a: number) {
   return linked(b, i, a).every((j) => !(b[j].lock & a));
 }
-export function shift(b: Tile[], i: number, a: number, dir: number, unlimited = false) {
+export function shift(
+  b: Tile[],
+  i: number,
+  a: number,
+  dir: number,
+  unlimited = false,
+) {
   const out = b.slice();
   for (const j of linked(b, i, a)) {
     const t = { ...b[j] };
@@ -77,20 +89,21 @@ export function shift(b: Tile[], i: number, a: number, dir: number, unlimited = 
       if (t.lock) t.lock = 3;
       else if (--t.n === 0) t.lock = a;
     }
-    out[at(line(j, a), (line(j, 3 - a) + dir + 4) % 4, a)] = t;
+    out[destination(j, a, dir, side(b))] = t;
   }
   return out;
 }
 export function matches(b: Tile[]) {
+  const n = side(b);
   const runs: { c: number; ids: number[] }[] = [];
   for (const a of [1, 2])
-    for (let r = 0; r < 4; r++)
+    for (let r = 0; r < n; r++)
       for (let c = 0; c <= 5; c++) {
         let ids: number[] = [];
-        for (let k = 0; k <= 4; k++) {
-          const j = at(r, k, a),
+        for (let k = 0; k <= n; k++) {
+          const j = at(r, k, a, n),
             t = b[j];
-          if (k < 4 && !t.hidden && (t.c === c || t.half === c)) ids.push(j);
+          if (k < n && !t.hidden && (t.c === c || t.half === c)) ids.push(j);
           else {
             if (ids.length >= 3) runs.push({ c, ids });
             ids = [];
@@ -100,13 +113,16 @@ export function matches(b: Tile[]) {
   return runs;
 }
 export function setUnlimited(game: Game, unlimited: boolean): Game {
+  unlimited ||= !!modeRules[game.mode].requiresOption;
   const b = game.b.map((t) =>
     unlimited && t.lock ? { ...t, lock: 0, n: 1 } : t,
   );
   return { ...game, unlimited, b };
 }
 
-export function start(mode = 0, d = 1, seed = Date.now() >>> 0) {
+export function start(mode = 0, d = 1, seed = Date.now() >>> 0, n = 4) {
+  if (!sizes.includes(n)) throw new RangeError("Tamaño no admitido");
+  const last = !!modeRules[mode].requiresOption;
   const g: Game = {
     mode,
     d,
@@ -117,47 +133,65 @@ export function start(mode = 0, d = 1, seed = Date.now() >>> 0) {
     score: 0,
     progress: 0,
     lines: 0,
-    bag: [0, 3, 4],
+    unlimited: last,
+    bag: last ? [2, 3, 4] : [0, 3, 4],
     streak: 0,
     time: rules.seconds,
     turn: 0,
   };
-  deal(g);
+  deal(g, n);
   return g;
 }
-function deal(g: Game) {
+// Solo cuentan desplazamientos de una casilla, incluidos los de líneas unidas.
+export function hasOption(b: Tile[]) {
+  const n = side(b);
+  for (const a of [1, 2])
+    for (let r = 0; r < n; r++) {
+      const i = at(r, 0, a, n);
+      if (!legal(b, i, a)) continue;
+      for (const dir of [-1, 1]) {
+        const moved = shift(b, i, a, dir, true);
+        if (matches(moved).some((run) => run.ids.some((j) => !moved[j].tough)))
+          return true;
+      }
+    }
+  return false;
+}
+function deal(g: Game, n = side(g.b)) {
   do {
-    g.b = Array.from({ length: 16 }, () => tile(g, false));
-  } while (
-    matches(g.b).length ||
-    ![1, 2].some((a) =>
-      [0, 1, 2, 3].some((r) =>
-        [-1, 1].some((s) => matches(shift(g.b, at(r, 0, a), a, s)).length),
-      ),
-    )
-  );
+    g.b = Array.from({ length: n * n }, () => tile(g, false));
+    // Evita regenerar tableros grandes enteros por cada trío accidental.
+    if (n > 4)
+      g.b.forEach((t, i) => {
+        const triple = (step: number) =>
+          g.b[i - step].c === t.c && g.b[i - 2 * step].c === t.c;
+        while ((i % n >= 2 && triple(1)) || (i >= 2 * n && triple(n)))
+          t.c = (t.c + 1) % 5;
+      });
+  } while (matches(g.b).length || !hasOption(g.b));
 }
 
 function fall(g: Game, dead: Set<number>) {
+  const n = side(g.b);
   const before = g.b.slice();
-  for (let x = 0; x < 4; x++) {
-    let y = x + 12;
-    for (let j = y; j >= 0; j -= 4)
+  for (let x = 0; x < n; x++) {
+    let y = x + n * (n - 1);
+    for (let j = y; j >= 0; j -= n)
       if (!dead.has(j)) {
         g.b[y] = before[j];
-        y -= 4;
+        y -= n;
       }
-    for (; y >= 0; y -= 4) g.b[y] = tile(g);
+    for (; y >= 0; y -= n) g.b[y] = tile(g);
   }
   g.b.forEach((t, i) => {
     if (
       t.hidden &&
-      i >= 4 &&
-      before[before.indexOf(t) - 4]?.id !== g.b[i - 4].id
+      i >= n &&
+      before[before.indexOf(t) - n]?.id !== g.b[i - n].id
     )
       t.hidden = false;
     if (t.pair === t.id && !before.includes(t)) {
-      const u = g.b[i % 4 === 3 ? i - 1 : i + 1];
+      const u = g.b[i % n === n - 1 ? i - 1 : i + 1];
       if (!u.pair && u.c !== 5) u.pair = t.id;
       else delete t.pair;
     }
@@ -165,12 +199,15 @@ function fall(g: Game, dead: Set<number>) {
   for (const t of g.b)
     if (t.pair && !g.b.some((u) => u !== t && u.pair === t.pair)) delete t.pair;
 }
-export const adjacent = (i: number, j: number) =>
-  Math.abs((i % 4) - (j % 4)) + Math.abs((i >> 2) - (j >> 2)) === 1;
+export const adjacent = (i: number, j: number, n = 4) =>
+  Math.abs((i % n) - (j % n)) +
+    Math.abs(Math.floor(i / n) - Math.floor(j / n)) ===
+  1;
 export function usable(t: Tile, p: number) {
   return powerRules[p]?.accepts(t) ?? false;
 }
 export function over(g: Game) {
+  if (modeRules[g.mode].requiresOption) return !hasOption(g.b);
   return (
     (modeRules[g.mode].timed && g.time <= 0) ||
     (!g.b.some((_, i) => legal(g.b, i, 1) || legal(g.b, i, 2)) &&
@@ -196,7 +233,11 @@ export function play(old: Game, m: Action) {
       t = g.b[i],
       j = m.j ?? -1;
     const power = powerRules[p];
-    if (!power || !usable(t, p) || (power.pair && (!g.b[j] || !adjacent(i, j))))
+    if (
+      !power ||
+      !usable(t, p) ||
+      (power.pair && (!g.b[j] || !adjacent(i, j, side(g.b))))
+    )
       return frames;
     g.bag.splice(m.slot, 1);
     power.apply(g, i, j, () => {
@@ -232,10 +273,12 @@ export function play(old: Game, m: Action) {
       g.bag.length < rules.capacity &&
       (chain > 1 ||
         g.streak % 2 === 0 ||
-        runs.some((r) => r.ids.length === 4) ||
+        runs.some((r) => r.ids.length >= 4) ||
         g.lines % 3 === 0)
-    )
-      g.bag.push(Math.floor(random(g) * powers.length));
+    ) {
+      const min = modeRules[g.mode].requiresOption ? 2 : 0;
+      g.bag.push(min + Math.floor(random(g) * (powers.length - min)));
+    }
     snap([...hit]);
     if (modeRules[g.mode].levels && runs.some((r) => r.c === 5)) {
       g.level++;
@@ -247,9 +290,7 @@ export function play(old: Game, m: Action) {
     g.b.forEach((t, j) => {
       if (!hit.has(j)) {
         if (
-          runs.some(
-            (r) => r.ids.length === 4 && (r.c === t.c || r.c === t.half),
-          )
+          runs.some((r) => r.ids.length >= 4 && (r.c === t.c || r.c === t.half))
         )
           restore(t);
         return;

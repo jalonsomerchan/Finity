@@ -1,9 +1,17 @@
 import type { Game, Tile } from "./engine";
+export const sizes = [4, 5, 6, 7, 8];
 export const modeRules = [
   { name: "Clásico", levels: true, bonus: 0, timed: false },
   { name: "Infinito", levels: false, bonus: 0, timed: false },
   { name: "Relajado", levels: false, bonus: 3, timed: false },
   { name: "Contrarreloj", levels: false, bonus: 0, timed: true },
+  {
+    name: "Última jugada",
+    levels: false,
+    bonus: 0,
+    timed: false,
+    requiresOption: true,
+  },
 ];
 export const modes = modeRules.map((m) => m.name);
 export function restore(t: Tile, n = 1) {

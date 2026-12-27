@@ -9,7 +9,7 @@ for (const [width, height] of [
   test("Partida " + width, async ({ page, context }) => {
     await page.setViewportSize({ width, height });
     await page.goto("/");
-    await expect(page.locator(".games button")).toHaveCount(4);
+    await expect(page.locator(".games button")).toHaveCount(5);
     expect(
       await page.evaluate(() => document.documentElement.scrollHeight),
     ).toBeLessThanOrEqual(height);
@@ -123,4 +123,33 @@ test("inicio, selección de modo y reloj detenido en el menú", async ({
   await expect(page.locator(".resume")).toContainText("89 s");
   await page.locator(".resume").click();
   await expect(page.locator(".level")).toContainText("89 s");
+});
+test("selector de tamaño, Última jugada y reanudación", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await expect(page.locator(".sizes [aria-pressed=true]")).toHaveText("4×4");
+  for (const n of [5, 6, 7, 8]) {
+    await page.getByText(n + "×" + n, { exact: true }).click();
+    await page.locator(".games button").last().click();
+    await page.getByRole("button", { name: "Jugar", exact: true }).click();
+    await expect(page.locator(".tile")).toHaveCount(n * n);
+    await expect(page.locator(".tile .dots").first()).toHaveText("∞");
+    const box = await page.locator(".board").boundingBox();
+    const last = await page.locator(".tile").last().boundingBox();
+    expect(Math.abs(last!.x + last!.width - box!.x - box!.width)).toBeLessThan(
+      1,
+    );
+    expect(
+      Math.abs(last!.y + last!.height - box!.y - box!.height),
+    ).toBeLessThan(1);
+    if (n !== 8) await page.getByLabel("Volver al inicio").click();
+  }
+  await page.keyboard.press("Shift+ArrowUp");
+  await expect(page.locator(".tools button").first()).toBeDisabled();
+  await expect(page.locator(".tools button").first()).toBeEnabled();
+  await page.reload();
+  await expect(page.locator(".resume")).toContainText("8×8");
+  await page.getByText("4×4", { exact: true }).click();
+  await page.locator(".resume").click();
+  await expect(page.locator(".tile")).toHaveCount(64);
 });

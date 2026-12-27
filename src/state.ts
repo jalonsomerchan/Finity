@@ -1,6 +1,6 @@
 import Dexie from "dexie";
 import { create } from "zustand";
-import { start, over, type Game, type themes } from "./engine";
+import { start, over, side, type Game, type themes } from "./engine";
 type Stat = {
   best: number;
   games: number;
@@ -10,6 +10,8 @@ type Stat = {
 };
 export const empty: Stat = { best: 0, games: 0, lines: 0, turns: 0, level: 1 };
 type Data = {
+  size: number;
+  free?: boolean;
   g: Game;
   stats: Record<string, Stat>;
   theme: keyof typeof themes;
@@ -18,8 +20,11 @@ type Data = {
 };
 const db = new Dexie("finity");
 db.version(1).stores({ data: "" });
-export const key = (g: Game) => g.mode + "-" + g.d;
+export const recordKey = (mode: number, d: number, n: number) =>
+  mode + "-" + d + (n === 4 ? "" : "-" + n);
+export const key = (g: Game) => recordKey(g.mode, g.d, side(g.b));
 export const useData = create<Data>(() => ({
+  size: 4,
   g: start(0, 1, 156),
   stats: {},
   theme: "Neon",

@@ -33,12 +33,17 @@ import {
   Infinity as Loop,
   Leaf,
   Timer,
+  Target,
   Check,
 } from "lucide-react";
 import {
   start,
   play,
   linked,
+  side,
+  destination,
+  sizes,
+  modeRules,
   line,
   legal,
   over,
@@ -54,11 +59,12 @@ import {
   type Action,
   type Frame,
 } from "./engine";
-import { save, useData, commit, key, empty, effect } from "./state";
+import { save, useData, commit, recordKey, key, empty, effect } from "./state";
+import { useGamepad } from "./useGamepad";
 import { Sky } from "./Sky";
 const icons = [Plus, LockOpen, Palette, ArrowLeftRight, Bomb],
   labels = ["Movimientos", "Desbloquear", "Color", "Intercambiar", "Eliminar"];
-const variants = [Layers, Loop, Leaf, Timer];
+const variants = [Layers, Loop, Leaf, Timer, Target];
 const symbols = [
   "Círculo",
   "Rombo",
@@ -101,7 +107,15 @@ function Glyph({ c }: { c: number }) {
     </svg>
   );
 }
-function Face({ t, palette, unlimited }: { unlimited?: boolean; t: Tile; palette: string[] }) {
+function Face({
+  t,
+  palette,
+  unlimited,
+}: {
+  unlimited?: boolean;
+  t: Tile;
+  palette: string[];
+}) {
   const Arrow =
     t.lock === 1 ? ArrowUpDown : t.lock === 2 ? ArrowLeftRight : LockKeyhole;
   return (
@@ -125,7 +139,9 @@ function Face({ t, palette, unlimited }: { unlimited?: boolean; t: Tile; palette
         <Glyph c={t.c} />
       )}
       <div className="dots" key={t.lock}>
-        {unlimited ? "∞" : t.lock ? (
+        {unlimited ? (
+          "∞"
+        ) : t.lock ? (
           <Arrow size="1em" strokeWidth={3} />
         ) : (
           Array.from({ length: t.n }, (_, i) => <i key={i} />)
@@ -154,12 +170,13 @@ function LockRails({
   drag?: Drag;
   notice: string;
 }) {
+  const n = side(tiles);
   return [1, 2].map((axis) =>
-    [0, 1, 2, 3].map((index) => {
-      if (legal(tiles, index * 5, axis)) return null;
+    Array.from({ length: n }, (_, index) => {
+      if (legal(tiles, index * (n + 1), axis)) return null;
       const label = blockedLabel(axis, index);
       const active = drag?.a
-        ? drag.a === axis && line(drag.i, axis) === index
+        ? drag.a === axis && line(drag.i, axis, n) === index
         : notice === label;
       return (
         <div
@@ -171,7 +188,7 @@ function LockRails({
             (axis === 1 ? "row" : "column") +
             (active ? " blocked-attempt" : "")
           }
-          style={{ "--offset": 2 + index * 24 + "%" } as CSSProperties}
+          style={{ "--offset": 2 + (index * 96) / n + "%" } as CSSProperties}
         >
           <span>
             <LockKeyhole />
@@ -192,9 +209,31 @@ type Drag = {
   v: number;
   id: number;
 };
+function sizeText(n: number) {
+  return n + "×" + n;
+}
+function SizePicker({
+  value,
+  choose,
+}: {
+  value: number;
+  choose: (n: number) => void;
+}) {
+  return (
+    <div className="sizes" role="group" aria-label="Tamaño del tablero">
+      {sizes.map((n) => (
+        <button key={n} aria-pressed={n === value} onClick={() => choose(n)}>
+          {sizeText(n)}
+        </button>
+      ))}
+    </div>
+  );
+}
 export default function App() {
   const data = useData(),
     { g: stored, stats, theme, sound, buzz } = data;
+  const [statSize, setStatSize] = useState(data.size);
+  const free = data.free ?? !!stored.unlimited;
   const [home, setHome] = useState(true);
   const [panel, show] = useState(""),
     [mode, setMode] = useState(stored.mode),
@@ -205,7 +244,7 @@ export default function App() {
     [busy, setBusy] = useState(false);
   const [slot, pick] = useState(-1),
     [first, select] = useState(-1),
-    [cursor, focus] = useState(-1),
+    [selection, focus] = useState(-1),
     [notice, tell] = useState("");
   const board = useRef<HTMLDivElement>(null),
     timer = useRef(0),
@@ -216,6 +255,7 @@ export default function App() {
     canResume =
       !over(stored) && (stored.turn > 0 || stored.time < rules.seconds),
     modal = panel || (!menu && ended ? "Fin de partida" : "");
+  const n = side(g.b);
   const palette = [...themes[theme], "#fff4bf"],
     power = g.bag[slot],
     Mode = variants[g.mode],
@@ -231,9 +271,16 @@ export default function App() {
     setDrag(undefined);
     tell("");
   }
+  const history = useRef<string[]>([]);
+  function back() {
+    show(history.current.pop() ?? "");
+  }
   function open(p: string) {
     if (gate.current || demo) return;
     reset();
+    if (panel && p) history.current.push(panel);
+    else history.current = [];
+    setStatSize(menu ? data.size : side(stored.b));
     setMode(g.mode);
     setD(g.d);
     show(p);
@@ -246,7 +293,7 @@ export default function App() {
   }
   function launch() {
     setHome(false);
-    save({ g: setUnlimited(start(mode, d), !!stored.unlimited) });
+    save({ g: setUnlimited(start(mode, d, undefined, data.size), free), free });
     show("");
     reset();
     focus(-1);
@@ -267,7 +314,9 @@ export default function App() {
     const frames = play(g, m);
     if (!frames.length) {
       hint(
-        "a" in m ? blockedLabel(m.a, line(m.i, m.a)) : "Movimiento bloqueado",
+        "a" in m
+          ? blockedLabel(m.a, line(m.i, m.a, n))
+          : "Movimiento bloqueado",
       );
       effect(105);
       return;
@@ -332,7 +381,7 @@ export default function App() {
       a,
       v: Math.max(
         -1,
-        Math.min(1, ((a === 1 ? x : y) * 4) / board.current!.clientWidth),
+        Math.min(1, ((a === 1 ? x : y) * n) / board.current!.clientWidth),
       ),
     });
   }
@@ -360,52 +409,70 @@ export default function App() {
     }, 100);
     return () => clearInterval(id);
   }, [menu, timed, modal, demo, ended]);
-  useEffect(() => {
-    function input(k: string, shift = false) {
-      if (busy || drag) return;
-      if (menu) {
-        if (k === "Escape") show("");
-        return;
-      }
-      if (k === "Escape") {
-        if (demo) {
-          teach(undefined);
-          reset();
-        } else if (slot >= 0) reset();
-        else open(panel ? "" : "Pausa");
-        return;
-      }
-      if (modal) return;
-      if (demo && k === "Enter") {
-        teach(undefined);
-        return;
-      }
-      if (["1", "2", "3"].includes(k) && !demo && g.bag[+k - 1] !== undefined) {
-        select(-1);
-        pick(slot === +k - 1 ? -1 : +k - 1);
-        return;
-      }
-      const i = Math.max(cursor, 0);
-      if (k === "Enter") {
-        target(i);
-        return;
-      }
-      const n = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].indexOf(k);
-      if (n < 0) return;
-      const a = n < 2 ? 1 : 2,
-        s = n % 2 ? 1 : -1;
-      if (shift && slot < 0) {
-        focus(i);
-        void move({ i, a, s });
-      } else
-        focus(
-          cursor < 0
-            ? 0
-            : a === 1
-              ? i - (i % 4) + (((i % 4) + s + 4) % 4)
-              : (i + s * 4 + 16) % 16,
-        );
+  function input(k: string, shift = false, fromPad = false) {
+    if (busy || drag) return;
+    if (menu) {
+      if (k === "Escape") back();
+      return;
     }
+    if (k === "Escape") {
+      if (demo) {
+        teach(undefined);
+        reset();
+      } else if (slot >= 0) reset();
+      else if (panel) back();
+      else open("Pausa");
+      return;
+    }
+    if (modal) return;
+    if (demo && k === "Enter") {
+      teach(undefined);
+      return;
+    }
+    if (["1", "2", "3"].includes(k) && !demo && g.bag[+k - 1] !== undefined) {
+      select(-1);
+      pick(slot === +k - 1 ? -1 : +k - 1);
+      return;
+    }
+    const i = Math.max(selection, 0);
+    if (k === "Enter") {
+      target(i);
+      return;
+    }
+    const direction = [
+      "ArrowLeft",
+      "ArrowRight",
+      "ArrowUp",
+      "ArrowDown",
+    ].indexOf(k);
+    if (direction < 0) return;
+    const a = direction < 2 ? 1 : 2,
+      s = direction % 2 ? 1 : -1;
+    if (shift && slot < 0) {
+      focus(i);
+      void move({ i, a, s });
+    } else focus(selection < 0 && !fromPad ? 0 : destination(i, a, s, n));
+  }
+  const pad = useGamepad(
+    modal || (menu ? "home" : "board"),
+    busy || !!drag,
+    (key, shift) => {
+      if (key === "Start") {
+        if (modal === "Pausa") show("");
+        else if (!menu && !modal && !demo) open("Pausa");
+        return;
+      }
+      if (key === "Escape" && modal) {
+        if (modal === "Fin de partida") goHome();
+        else back();
+        return;
+      }
+      if (demo && key === "Enter" && demo.turn < 2) return;
+      input(key, shift, true);
+    },
+  );
+  const cursor = pad ? Math.max(selection, 0) : selection;
+  useEffect(() => {
     function keydown(e: KeyboardEvent) {
       if (slot >= 0 && e.key === "Enter") e.preventDefault();
       if (!menu && !modal && e.key.startsWith("Arrow")) e.preventDefault();
@@ -417,47 +484,21 @@ export default function App() {
         return;
       input(e.key, e.shiftKey);
     }
-    const controller = setInterval(() => {
-      const pad = navigator.getGamepads?.().find(Boolean);
-      if (!pad) return;
-      const code = [14, 15, 12, 13, 1, 2, 3, 5, 0].find(
-        (i) => pad.buttons[i]?.pressed,
-      );
-      if (code !== undefined && code !== previous.current)
-        input(
-          (
-            {
-              "14": "ArrowLeft",
-              "15": "ArrowRight",
-              "12": "ArrowUp",
-              "13": "ArrowDown",
-              "1": "Escape",
-              "2": "1",
-              "3": "2",
-              "5": "3",
-              "0": "Enter",
-            } as Record<number, string>
-          )[code],
-          pad.buttons[4]?.pressed,
-        );
-      previous.current = code;
-    }, 60);
     function hide() {
       if (!menu && document.hidden && !demo && !modal && !busy) open("Pausa");
     }
     document.addEventListener("visibilitychange", hide);
     window.addEventListener("keydown", keydown);
     return () => {
-      clearInterval(controller);
       window.removeEventListener("keydown", keydown);
       document.removeEventListener("visibilitychange", hide);
     };
   });
-  const previous = useRef<number | undefined>(undefined);
+
   const moving =
     drag?.a && legal(g.b, drag.i, drag.a) ? linked(g.b, drag.i, drag.a) : [];
   const progress = g.mode === 0 ? g.progress : g.lines % 10;
-  const stat = stats[mode + "-" + d] ?? empty;
+  const stat = stats[recordKey(mode, d, statSize)] ?? empty;
   const choose = (
     <>
       {(!menu || modal === "Estadísticas") && (
@@ -477,7 +518,12 @@ export default function App() {
           })}
         </div>
       )}
-      <h3>Dificultad</h3>
+      {modal === "Estadísticas" && (
+        <SizePicker value={statSize} choose={setStatSize} />
+      )}
+      <h3>
+        Dificultad {modal === "Nueva partida" && " · " + sizeText(data.size)}
+      </h3>
       <div className="options">
         {difficulties.map((name, i) => (
           <button
@@ -560,7 +606,8 @@ export default function App() {
               <span>
                 Continuar partida
                 <small>
-                  {modes[stored.mode]} · {difficulties[stored.d]} ·{" "}
+                  {modes[stored.mode]} · {sizeText(side(stored.b))} ·{" "}
+                  {difficulties[stored.d]} ·{" "}
                   {stored.mode === 3
                     ? stored.time + " s"
                     : stored.score + " puntos"}
@@ -569,7 +616,8 @@ export default function App() {
               <ChevronRight />
             </button>
           )}
-          <h2>Elige un modo</h2>
+          <SizePicker value={data.size} choose={(size) => save({ size })} />
+          <h2>{pad ? "A · Elegir   B · Volver" : "Elige un modo"}</h2>
           <div className="games">
             {modes.map((name, i) => {
               const Icon = variants[i];
@@ -577,7 +625,7 @@ export default function App() {
                 <button
                   key={name}
                   style={
-                    { "--accent": palette[[1, 3, 4, 0][i]] } as CSSProperties
+                    { "--accent": palette[[1, 3, 4, 0, 2][i]] } as CSSProperties
                   }
                   onClick={() => {
                     open("Nueva partida");
@@ -596,6 +644,7 @@ export default function App() {
                           "Supera tu mejor puntuación",
                           "Juega con movimientos extra",
                           "Haz más combos en 90 segundos",
+                          "Juega mientras quede una combinación",
                         ][i]
                       }
                     </small>
@@ -645,7 +694,10 @@ export default function App() {
                 : progress + " / 10"
               : g.lines + " combos"}
           </div>
-          <div className="rim">
+          <div
+            className="rim"
+            style={{ "--n": n, "--unit": 4 / n + "cqw" } as CSSProperties}
+          >
             <div
               ref={board}
               className="board"
@@ -663,9 +715,10 @@ export default function App() {
                 const active = moving.includes(i),
                   v = active ? drag!.v : 0,
                   h = drag?.a === 1;
-                const ghost = v && (h ? i % 4 : i >> 2) === (v > 0 ? 3 : 0);
+                const ghost =
+                  v && line(i, h ? 2 : 1, n) === (v > 0 ? n - 1 : 0);
                 const hit = frame?.hit.includes(i);
-                return (ghost ? [0, -4 * Math.sign(v)] : [0]).map((copy) => (
+                return (ghost ? [0, -n * Math.sign(v)] : [0]).map((copy) => (
                   <motion.div
                     key={t.id + "_" + copy}
                     className={
@@ -682,14 +735,21 @@ export default function App() {
                         : "")
                     }
                     onPointerDown={(e) => down(e, i)}
+                    data-cursor={pad && cursor === i ? "true" : undefined}
                     data-id={t.id}
                     data-lock={t.lock}
                     aria-label={
-                      t.hidden ? "Misteriosa" : symbols[t.c] + " " + (g.unlimited ? "sin límite" : t.n)
+                      t.hidden
+                        ? "Misteriosa"
+                        : symbols[t.c] +
+                          " " +
+                          (g.unlimited ? "sin límite" : t.n)
                     }
                     style={{
-                      left: ((i % 4) + (h ? v + copy : 0)) * 25 + "%",
-                      top: ((i >> 2) + (h ? 0 : v + copy)) * 25 + "%",
+                      left: (((i % n) + (h ? v + copy : 0)) * 100) / n + "%",
+                      top:
+                        ((Math.floor(i / n) + (h ? 0 : v + copy)) * 100) / n +
+                        "%",
                       transition: busy && drag ? "left .13s,top .13s" : "none",
                     }}
                     layout={frame && !drag ? "position" : false}
@@ -729,7 +789,11 @@ export default function App() {
           </div>
           {demo ? (
             <div className="lesson">
-              {lessons[demo.turn]}
+              {pad && demo.turn < 2
+                ? demo.turn === 0
+                  ? "Mantén L1 y pulsa derecha en la primera fila."
+                  : "Mantén L1 y pulsa abajo en la primera columna."
+                : lessons[demo.turn]}
               <button disabled={busy} onClick={() => teach(undefined)}>
                 {demo.turn === 2 ? "¡Entendido!" : "Salir"}
               </button>
@@ -753,7 +817,7 @@ export default function App() {
                     >
                       <span>
                         <Icon />
-                        <small>{n + 1}</small>
+                        <small>{pad ? ["X", "Y", "R1"][n] : n + 1}</small>
                       </span>
                       {labels[p] ?? "Vacío"}
                     </button>
@@ -772,10 +836,13 @@ export default function App() {
                     (slot >= 0
                       ? first >= 0
                         ? "Elige una ficha adyacente"
-                        : powers[power] + " · Toca una ficha"
-                      : !g.turn
-                        ? "Desliza una fila o columna"
-                        : "")}
+                        : powers[power] +
+                          (pad ? " · A para aplicar" : " · Toca una ficha")
+                      : pad
+                        ? "L1 + dirección · Start para pausar"
+                        : !g.turn
+                          ? "Desliza una fila o columna"
+                          : "")}
                 </span>
                 <button aria-label="Pausa" onClick={() => open("Pausa")}>
                   <Pause />
@@ -796,7 +863,7 @@ export default function App() {
             <h2>
               {menu && modal === "Nueva partida" ? modes[mode] : modal}
               {panel && (
-                <button aria-label="Cerrar" onClick={() => show("")}>
+                <button aria-label="Cerrar" onClick={back}>
                   <X />
                 </button>
               )}
@@ -811,6 +878,7 @@ export default function App() {
                       "Suma puntos hasta quedarte sin movimientos.",
                       "Disfruta de tres movimientos extra por ficha.",
                       "Consigue el máximo de combinaciones en 90 segundos.",
+                      "Movimientos ilimitados. Puedes preparar jugadas. La partida termina si ningún desplazamiento de una casilla permite eliminar fichas, aunque te queden poderes.",
                     ][mode]
                   }
                 </p>
@@ -848,11 +916,16 @@ export default function App() {
                   Vibración {buzz && <Check />}
                 </button>
                 <button
-                  aria-pressed={!!stored.unlimited}
-                  onClick={() => save({ g: setUnlimited(stored, !stored.unlimited) })}
+                  aria-pressed={free}
+                  onClick={() =>
+                    save({ free: !free, g: setUnlimited(stored, !free) })
+                  }
                 >
-                  Movimientos ilimitados {stored.unlimited && <Check />}
+                  Movimientos ilimitados {free && <Check />}
                 </button>
+                {modeRules[stored.mode].requiresOption && (
+                  <p>Última jugada siempre tiene movimientos ilimitados.</p>
+                )}
                 <h3>Tema</h3>
                 {Object.entries(themes).map(([name, colors]) => (
                   <button
@@ -883,8 +956,9 @@ export default function App() {
                   Practicar gestos
                 </button>
                 <p>
-                  Alinea 3 o 4 símbolos. Con cuatro, los demás del mismo color
-                  recuperan un movimiento. Puedes preparar jugadas sin combinar.
+                  Alinea al menos 3 símbolos. Con cuatro o más, los demás del
+                  mismo color recuperan un movimiento. Puedes preparar jugadas
+                  sin combinar.
                 </p>
                 <p>
                   Los candados laterales marcan filas bloqueadas. Los de arriba
@@ -901,24 +975,33 @@ export default function App() {
                 </p>
                 <p>
                   Flechas para elegir, Mayús + flechas para mover. Poderes con
-                  1–3 y Enter. Mando con cruceta, L1 para mover, X/Y/R1 y A para
-                  poderes.
+                  1–3 y Enter.
+                </p>
+                <p>
+                  Mando: cruceta o palanca izquierda para navegar, A para elegir
+                  y B para volver. Mueve las fichas con L1 + dirección. Elige un
+                  poder con X, Y o R1 y aplica con A. Start pausa o reanuda. Usa
+                  la palanca derecha para leer los paneles largos.
                 </p>
               </>
             )}
             {(modal === "Pausa" || modal === "Fin de partida") && (
               <>
                 <p>
-                  {modes[g.mode]} · {difficulties[g.d]}
+                  {modes[g.mode]} · {sizeText(n)} · {difficulties[g.d]}
                   <br />
                   {g.score} puntos · {g.lines} combinaciones
                 </p>
+                {ended && modeRules[g.mode].requiresOption && (
+                  <p>Ya no puedes eliminar fichas en un solo movimiento.</p>
+                )}
                 {!ended && (
                   <button className="primary" onClick={() => show("")}>
                     <Play />
                     Continuar
                   </button>
                 )}
+                <button onClick={() => open("Ajustes")}>Ajustes</button>
                 <button onClick={goHome}>
                   <House />
                   Volver al inicio
