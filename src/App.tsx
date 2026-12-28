@@ -1,3 +1,4 @@
+import { track as analyticsTrack } from "./analytics";
 import {
   useEffect,
   useRef,
@@ -292,6 +293,7 @@ export default function App() {
     setHome(true);
   }
   function launch() {
+    analyticsTrack('game_start');
     setHome(false);
     save({ g: setUnlimited(start(mode, d, undefined, data.size), free), free });
     show("");
@@ -341,6 +343,8 @@ export default function App() {
     if (demo) teach(next);
     else {
       commit(next, g);
+      if (next.level > g.level) analyticsTrack('level_complete', { level: g.level, score: next.score });
+      if (!over(g) && over(next)) analyticsTrack('game_end', { outcome: 'loss', score: next.score });
       if (next.level > g.level) hint("¡Nivel " + next.level + "!");
       else if (next.streak > 1) hint("¡Racha ×" + next.streak + "!");
     }
@@ -404,7 +408,10 @@ export default function App() {
       const current = useData.getState().g;
       const elapsed = Math.floor((now - last) / 1000);
       last += elapsed * 1000;
-      if (current.time <= elapsed) setDrag(undefined);
+      if (current.time <= elapsed) {
+        if (current.time > 0) analyticsTrack('game_end', { score: current.score });
+        setDrag(undefined);
+      }
       save({ g: { ...current, time: Math.max(0, current.time - elapsed) } });
     }, 100);
     return () => clearInterval(id);
@@ -942,7 +949,8 @@ export default function App() {
                 <button onClick={() => open("Cómo jugar")}>Cómo jugar</button>
               </>
             )}
-            {modal === "Cómo jugar" && (
+            {modal === "Ajustes" && <p style={{fontSize: "0.8rem", lineHeight: 1.4}}>Analítica de juego: contamos aperturas, acciones y resultados agregados, además del tipo de dispositivo y navegador. No guardamos tu IP, User-Agent completo ni identificadores en la analítica, ni usamos cookies de medición. Respetamos DNT y GPC del navegador.</p>}
+{modal === "Cómo jugar" && (
               <>
                 <button
                   className="primary"

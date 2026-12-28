@@ -50,3 +50,7 @@ Desde la pantalla principal pulsa arriba desde Clásico para elegir el tamaño y
 ## Verificación
 
 Ejecuta `npm test` para Vitest y `npm run lint` para Oxlint. Para probar la interfaz instala Chromium con `npx playwright install chromium`, ejecuta `npm run build` y después `npm run e2e`. Playwright levanta la vista previa en el puerto 4382 y prueba cinco tamaños de pantalla, persistencia, tutorial, recarga offline, entrada táctil emulada, teclado y cambio de modo.
+
+## Analítica agregada
+
+Analítica de juego: contamos aperturas, acciones y resultados agregados, además del tipo de dispositivo y navegador. No guardamos tu IP, User-Agent completo ni identificadores en la analítica, ni usamos cookies de medición. Respetamos DNT y GPC del navegador. Los eventos solo se envían desde el dominio HTTPS oficial; la red o el bloqueador de privacidad nunca impiden jugar. No se mide a personas únicas.

@@ -1,3 +1,4 @@
+import { track } from "./analytics";
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import { load, updateSafe } from "./state";
@@ -16,3 +17,5 @@ load().then(() => {
     },
   });
 });
+
+track("page_view");
